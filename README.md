@@ -4,7 +4,7 @@ A Python-based lead generation tool that scrapes high-intent hiring signals from
 
 The scraper is designed for GTM, sales, marketing, and RevOps teams looking to identify companies actively hiring key revenue roles.
 
-## Features
+## Features      
 
 - Collects jobs from multiple sources:
   - Adzuna API
