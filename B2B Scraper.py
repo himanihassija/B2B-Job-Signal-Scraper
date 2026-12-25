@@ -259,8 +259,13 @@ def thejobsapi_leads(title, sample):
             continue
         pay = job.get("salary") or {}
         salary = ""
-        if pay.get("min") and pay.get("max") and pay.get("currency") and pay.get("period"):
-            salary = "{min} - {max} {currency}/{period}".format(**pay)
+        if pay.get("currency") and pay.get("period"):
+            if pay.get("min") and pay.get("max"):
+                salary = "{min} - {max} {currency}/{period}".format(**pay)
+            elif pay.get("max"):
+                salary = "up to {max} {currency}/{period}".format(**pay)
+            elif pay.get("min"):
+                salary = "from {min} {currency}/{period}".format(**pay)
         yield JobLead(
             job_title=clean(job.get("title")),
             company=clean(job.get("organization")),
