@@ -134,11 +134,18 @@ class JobLead:
             self.description = self.description[:597] + "..."
 
     def uid(self):
-        key = self.job_url.strip().lower().split("?")[0]
-        return hashlib.md5(key.encode()).hexdigest()
+        return lead_uid(self.job_url, self.source_portal)
 
     def is_valid(self):
         return bool(self.job_title and self.company and self.job_url)
+
+
+def lead_uid(url, portal):
+    # Some boards distinguish jobs only by the query string (e.g. /view?id=...).
+    key = url.strip()
+    if portal not in ("The Jobs API", "The Jobs API (sample)"):
+        key = key.lower().split("?")[0]
+    return hashlib.md5(key.encode()).hexdigest()
 
 
 CSV_FIELDS = [f.name for f in dc_fields(JobLead)]
@@ -217,6 +224,59 @@ def extract_domain(url):
         return ""
 
 
+
+
+def thejobsapi_leads(title, sample):
+    """One US page per explicit request. Never send a key to the sample."""
+    url = "https://api.thejobsapi.com/v1/demo/jobs"
+    headers = {}
+    params = {"title": title, "limit": MAX_PER_QUERY}
+    if not sample:
+        key = os.getenv("THEJOBSAPI_KEY", "").strip()
+        if not key:
+            raise ValueError("Set THEJOBSAPI_KEY or use --source thejobsapi-sample")
+        url = "https://api.thejobsapi.com/v1/jobs"
+        headers["Authorization"] = "Bearer " + key
+        params.update(country="US", description="text")
+
+    try:
+        response = requests.get(url, params=params, headers=headers, timeout=15, allow_redirects=False)
+    except requests.RequestException:
+        raise ValueError("Could not reach The Jobs API") from None
+    if response.status_code != 200:
+        raise ValueError("The Jobs API returned HTTP {}".format(response.status_code))
+    page = response.json()
+    if not isinstance(page, dict) or not isinstance(page.get("jobs"), list):
+        raise ValueError("Expected a jobs list")
+    if sample and isinstance(page.get("sample"), dict):
+        log.info("Searching a sample of %s US jobs", page["sample"].get("size", "unknown"))
+
+    for job in page["jobs"]:
+        if not isinstance(job, dict):
+            continue
+        link = job.get("url") or ""
+        if job.get("country") != "US" or not link.startswith("https://"):
+            continue
+        pay = job.get("salary") or {}
+        salary = ""
+        if pay.get("currency") and pay.get("period"):
+            if pay.get("min") and pay.get("max"):
+                salary = "{min} - {max} {currency}/{period}".format(**pay)
+            elif pay.get("max"):
+                salary = "up to {max} {currency}/{period}".format(**pay)
+            elif pay.get("min"):
+                salary = "from {min} {currency}/{period}".format(**pay)
+        yield JobLead(
+            job_title=clean(job.get("title")),
+            company=clean(job.get("organization")),
+            location=", ".join(loc["label"] for loc in job.get("locations") or [] if loc.get("label")),
+            job_url=link,
+            posted_date=(job.get("posted_at") or "")[:10],
+            salary=salary,
+            job_type=", ".join(job.get("employment_types") or []),
+            description=clean(job.get("description_text")),
+            source_portal="The Jobs API (sample)" if sample else "The Jobs API",
+        )
 
 
 def scrape_adzuna(role):
@@ -453,9 +513,9 @@ def load_seen_uids(filepath):
         return seen
     with open(filepath, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
-            url = row.get("job_url", "").strip().lower().split("?")[0]
+            url = row.get("job_url", "").strip()
             if url:
-                seen.add(hashlib.md5(url.encode()).hexdigest())
+                seen.add(lead_uid(url, row.get("source_portal")))
     log.info("Loaded %d existing leads from %s", len(seen), filepath)
     return seen
 
@@ -663,12 +723,25 @@ def run_single_source(source, output=OUTPUT_CSV):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="B2B Job-Signal Lead Scraper")
     parser.add_argument("--test",         action="store_true", help="Quick Adzuna test (3 roles)")
-    parser.add_argument("--source",       type=str, default="", help="adzuna|reed|linkedin")
+    parser.add_argument("--source",       type=str, default="", help="adzuna|reed|linkedin|thejobsapi-sample|thejobsapi")
+    parser.add_argument("--title", help="One US job title for The Jobs API")
     parser.add_argument("--output",       type=str, default=OUTPUT_CSV, help="Output CSV path")
     parser.add_argument("--sheets-only",  action="store_true", help="Push existing CSV to Sheets only")
     args = parser.parse_args()
 
-    if args.sheets_only:
+    if args.source in ("thejobsapi-sample", "thejobsapi"):
+        if args.sheets_only or args.test or not (args.title or "").strip():
+            parser.error("Use --title without --sheets-only or --test for The Jobs API")
+        output = args.output if args.output != OUTPUT_CSV else args.source + ".csv"
+        try:
+            leads = list(thejobsapi_leads(args.title.strip(), args.source == "thejobsapi-sample"))
+        except ValueError as exc:
+            parser.error(str(exc))
+        added = append_leads(leads, output, load_seen_uids(output))
+        log.info("Added %d leads to %s (local CSV only)", added, output)
+    elif args.title is not None:
+        parser.error("--title needs --source thejobsapi-sample or --source thejobsapi")
+    elif args.sheets_only:
         push_csv_to_sheets(args.output)
     elif args.test:
         run_test(args.output if args.output != OUTPUT_CSV else "test_leads.csv")

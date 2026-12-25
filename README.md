@@ -157,6 +157,18 @@ python scraper.py --sheets-only
 
 ---
 
+### Try one US title locally
+
+Use the free sample from The [Jobs API](https://thejobsapi.com/) to test a title without a key or a Google Sheets connection.
+
+```bash
+python "B2B Scraper.py" --source thejobsapi-sample --title sales
+```
+
+This searches 500 shared US jobs refreshed daily at midnight UTC. It saves the first page (up to 25 jobs) to `thejobsapi-sample.csv`. For a full US search, set `THEJOBSAPI_KEY` in your environment and use `--source thejobsapi`. That makes one account request and writes to `thejobsapi.csv`.
+
+Both modes run only when selected. They keep the full posting URL for deduplication, leave the company domain blank because a posting host may be a job board, and skip the Sheets sync.
+
 ## Output Fields
 
 Each lead contains:
